@@ -1,0 +1,15 @@
+[project]
+name = "x-to-wechat"
+version = "0.1.0"
+description = "Semi-automated X (Twitter) to WeChat Official Account draft pipeline with Playwright tweet screenshots, yt-dlp/ffmpeg HD GIF conversion, and WeChat Draft API publishing."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "beautifulsoup4>=4.12.0",
+    "markdown>=3.6",
+    "pillow>=10.0.0",
+    "playwright>=1.45.0",
+    "python-dotenv>=1.0.0",
+    "requests>=2.31.0",
+]
