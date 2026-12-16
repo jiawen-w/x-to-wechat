@@ -1,11 +1,11 @@
 ---
 name: x-to-wechat
-description: 从 Twitter/X、YouTube 及外网自动搜集热点素材、截取高清推文卡片、提取视频并转为微信高清 GIF、去 AI 味写稿，并一键推送到微信公众号草稿箱的半自动流水线。当用户说「帮我从推特找素材写公众号」「用 x-to-wechat 写一篇 XX」「抓这些 X 链接写成公众号推草稿箱」时触发。
+description: 从 X (Twitter)、微博、小红书、YouTube 及权威新闻源自动搜集热点素材、渲染无截断长博文与中英双语高清卡片、提取视频转微信高清 GIF、去 AI 味写稿，并一键推送/原地覆盖微信公众号草稿箱的半自动流水线。当用户说「帮我从推特找素材写公众号」「用 x-to-wechat 写一篇 XX」「抓这些 X 链接写成公众号推草稿箱」时触发。
 ---
 
 # X-to-WeChat 公众号爆款生产流水线
 
-本技能驱动 `x-to-wechat` 本地工具链，完成「4 路搜素材 → 人工勾选 → 截图/下视频转 GIF → 去 AI 味写稿 → 推公众号草稿箱」的半自动闭环。
+本技能驱动 `x-to-wechat` 本地工具链，完成「多源 4 路搜素材 → 人工勾选 → 高清卡片/新闻截图/视频转 GIF → 去 AI 味零列表写稿 → 特稿排版并原地覆盖公众号草稿箱」的半自动闭环。
 
 ## 工具链说明
 
@@ -13,68 +13,64 @@ description: 从 Twitter/X、YouTube 及外网自动搜集热点素材、截取�
 
 - Python 虚拟环境：`<repo>/.venv/bin/python`
 - X 浏览 CLI：`twitter`（`jackwener/twitter-cli`，自动复用本地浏览器 Cookie）
+- 微博 MCP / CLI：`mcp-server-weibo` / `weibo-cli`（`qinyuanpei/mcp-server-weibo`，走访客接口免登录查热搜、搜微博、抓评论）
 - 核心脚本：
-  - `scripts/fetch_tweet.py` — 通过 `twitter-cli` 搜索/刷流/拉书签，或解析单条推文元数据与媒体直链（含 `api.fxtwitter.com` 兜底）
-  - `scripts/capture_tweet.py` — Playwright 2x Retina 无侧边栏推文卡片 / 网页高清截图
-  - `scripts/download_media.py` — `yt-dlp` 下载高清 MP4，并用 `ffmpeg` 调色板两遍压制 ≤ 9.5MB 微信高清 GIF
-  - `scripts/wechat_draft.py` — Markdown 转微信内联样式 HTML、上传封面与正文图片/GIF、一键写入微信草稿箱（支持 `--dry-run` 本地预览）
+  - `scripts/fetch_tweet.py` — 通过 `twitter-cli` 搜索/刷流/拉书签，或解析单条 X 推文元数据与媒体直链（含 `api.fxtwitter.com` 兜底）
+  - `scripts/capture_tweet.py` — Playwright 2x Retina 推文嵌入卡片 / 权威新闻网页截图
+  - `scripts/render_tweet_card.py` — Playwright 2x Retina 高清 X 卡片渲染器：**长博文 100% 全文展开无截断**，**海外英文推文自动内嵌中文译文（中英对照）**
+  - `scripts/download_media.py` — `yt-dlp` 下载高清 MP4，并用 `ffmpeg` 两遍调色板压制 ≤ 9.5MB 微信高清 GIF
+  - `scripts/wechat_draft.py` — Markdown 转杂志特稿风内联 HTML（自动剥离 YAML frontmatter、自动生成居中浅灰图注、靛蓝数字高亮与引文框），上传封面与正文图/GIF，**默认通过 `draft/update` 原地覆盖已有草稿**（通过同目录 `.wechat_draft.json` 追踪 `media_id`，传 `--new` 可新建）
 
 ## 标准 4 步工作流（含 1 次人工确认）
 
 每次任务先在 `<repo>/output/<日期_主题slug>/` 创建独立工作目录，包含 `images/`、`gifs/`、`videos/`。
 
-### Step 1：4 路结构化搜集素材与提案（自动执行，结束后暂停等用户勾选）
+### Step 1：多源 4 路结构化搜集素材与提案（自动执行，结束后暂停等用户勾选）
 
-根据用户输入模式二选一或结合：
-1. **关键词 / 热点模式（必须执行 4 路搜集，避免案例同质化）**：
-   - **第 1 路 · 官方与圈内关键人物反应**：搜官方发布、研发负责人/设计主管曝料、行业大 V 鲜活原话与内部花絮。
-   - **第 2 路 · 跨领域多维度 Demo**：强制拆成至少 2～3 个不同维度（例如「3D/游戏/影视」「音频/音乐/多模态理解」「工程/商业落地」），同一类案例不超过 3 个。
-   - **第 3 路 · 量化跑分 / 成本 / 前后代对比**：专门搜索 `benchmark`、`eval`、`vs`、`comparison`、`cost`、`price` 等关键词，拿到硬数据与对比素材。
-   - **第 4 路 · 真实差评与翻车吐槽**：专门搜索 `expensive`、`downside`、`quota`、`limit`、`slow` 等真实付费用户的吐槽，用于文末反转板块。
-   - 若用户要求从自己的首页或书签找选题，辅以 `--feed` 或 `--bookmarks`。
-2. **链接 / 参考文章模式**：
-   - 将用户提供的 X/Twitter 链接批量传给 `fetch_tweet.py <url1> <url2> ... --out <workdir>/materials.json`，并按需补齐上述 4 路中缺失的维度。
+根据题材灵活组合 **X (`fetch_tweet.py`) + 微博 (`weibo-cli` / 微博 MCP) + 权威新闻检索**：
+1. **第 1 路 · 官方与权威信源**：官方公告、主流媒体调查报道（保留可截屏的权威新闻网页与官方通报截图）、核心负责人原话。
+2. **第 2 路 · 跨领域多维度案例**：强制拆成至少 2～3 个不同维度，同一类案例不超过 3 个。
+3. **第 3 路 · 量化跑分 / 成本 / 对比数据**：搜 `benchmark`、`eval`、`vs`、`cost` 或权威报告数据。
+4. **第 4 路 · 真实用户反馈与行业视角**：兼顾 X、微博评论区（`weibo-cli comments <feed_id>`）与一线从业者声音，过滤谩骂与未经核实传言。
 
-整理出 **8～10 个覆盖 4 路维度的备选案例清单**（列出所属维度、作者、互动量、核心看点、是否含视频）以及**初步文章大纲**，**在此暂停**，让用户勾选保留哪些案例、哪些视频转 GIF、哪 1～2 个必须保留完整原视频。
+整理出 **5～10 个备选素材清单** 与初步大纲，**在此暂停**，等待用户勾选确认。
 
-### Step 2：批量截图、下视频与转 GIF（用户确认后自动执行）
+### Step 2：批量生成高清卡片、新闻截图与微信高清 GIF（用户确认后自动执行）
 
-1. **推文高清截图**：
-   ```bash
-   .venv/bin/python scripts/capture_tweet.py <url1> <url2> ... --out-dir <workdir>/images
-   ```
-2. **视频下载与转微信高清 GIF（≤ 9.0MB）**：
+1. **长博文与海外英文推文**：优先用 `scripts/render_tweet_card.py` 渲染 2x 高清卡片——**长博文必须全文展开不截断**，**海外英文推文必须在卡片内附完整中文译文**。
+2. **国内新闻与官方通报**：截取权威媒体页面并裁切掉右侧广告与杂边；微博热帖与高赞评论通过 `weibo-cli` / 微博 MCP 抓取并渲染干净卡片。
+3. **视频下载与转微信高清 GIF（≤ 9.0MB）**：
    ```bash
    .venv/bin/python scripts/download_media.py <url> \
      --videos-dir <workdir>/videos \
      --gifs-dir <workdir>/gifs \
      --prefix 01_ --start 1 --duration 7 --max-mb 9.0
    ```
-   - 默认策略：**高清 GIF 为主**（自动嵌进正文），极少数必须带声音的完整原视频保留在 `<workdir>/videos/`，并在 Markdown 正文对应位置写入单独一行：`[视频占位: 01_xxx.mp4]`。
+   少数必须带声音的完整原视频保留在 `<workdir>/videos/`，正文写入单独一行 `[视频占位: 01_xxx.mp4]`。
 
-### Step 3：写稿、去 AI 味（零列表）与排版（自动执行）
+### Step 3：写稿、去 AI 味与排版红线（自动执行）
 
-1. **文章结构（4 路闭环）**：
-   - 开篇直入核心事实与硬核对比数据，不做空洞铺垫。
-   - 多维度实测递进展开，交替呈现动图、卡片与数据。
-   - 专门开一小节写缺点、成本与真实用户吐槽，建立公信力。
-   - 自然收尾，停在最后一个具体事实或克制判断上，不喊口号、不写“欢迎在评论区聊聊”类套话。
-2. **去 AI 味与零列表硬规则**：
-   - **禁止使用任何列表**：严禁出现无序列表（`- ` / `* `）、有序列表（`1. ` / `2. `）以及加粗编号标签（如 `**1. xxx**`、`**槽点一：**`）。所有信息与对比必须用自然段落讲出来。
-   - 禁止「不是 X 而是 Y / 不止是 X 更是 Y」空洞对仗。
-   - 禁止滥用破折号 `——`，改用逗号、句号、冒号或括号。
-   - 禁止铺垫式过渡句（如“先别急着…”“光看…不够直观”“看到这里…”）。
-   - 禁止章节间滥用 `---` 分割线和装饰性加粗。
-3. **保存为** `<workdir>/article.md`，所有图片/GIF 使用相对路径（如 `![](images/tweet_xxx.png)`、`![](gifs/01_tweet_xxx.gif)`）。
+1. **硬性格式与可读性红线**：
+   - **禁止使用任何列表**：严禁出现无序列表（`- ` / `* `）、有序列表（`1. ` / `2. `）以及加粗编号标签（如 `**1. xxx**`、`**槽点一：**`），全部用自然段落叙事。
+   - **小标题不带序号**：二级标题直接写内容，不加 `一、`、`01`、`第一章：` 等序号。
+   - **每段 ≤ 4 行（≤ 88 字）**：自然段保持短促利落，手机滑屏易读；全文精炼控制在 3000～3500 字以内。
+   - **严禁正文复述截图内容**：截图（官方通报、新闻报道、微博/X 卡片）里已经完整展示的原话、数据与细节，正文绝不重复写一遍；正文只做一句轻盈引出或补充截图之外的增量事实。
+   - **写清有意义的图注**：每张图片 `![图注](...)` 写简洁准确的说明，脚本会自动渲染为 12px 居中浅灰图注。
+2. **去 AI 味规范（参照 humanizer）**：
+   - 禁止「不是 X 而是 Y / 不止是 X 更是 Y」空洞对仗；
+   - 禁止滥用破折号 `——`；
+   - 禁止铺垫式过渡句（“先别急着…”“光看…不够直观”“看到这里…”）；
+   - 禁止章节间滥用 `---` 分割线、装饰性加粗和结尾“欢迎在评论区聊聊”类套话。
+3. **国内热点公众号合规提醒**：
+   - 涉及国内公共安全/食品安全等敏感热点时，务必以国内权威媒体与官方通报为事实基准，谨慎使用境外平台截图与未经核实的个人爆料，严禁将出货总量直接等同于“全部问题产品”以防不实投诉。
 
-### Step 4：生成预览并推送微信公众号草稿箱（自动执行）
+### Step 4：特稿排版预览并原地覆盖公众号草稿箱（自动执行）
 
-1. 若 `<repo>/.env` 尚未配置 `WECHAT_APP_ID` / `WECHAT_APP_SECRET`，先运行 `--dry-run` 生成 `<workdir>/preview.html` 并提示用户填写 `.env` 和配置公众号 IP 白名单：
+1. 若 `<repo>/.env` 尚未配置 `WECHAT_APP_ID` / `WECHAT_APP_SECRET`，先运行 `--dry-run` 生成 `<workdir>/preview.html`：
    ```bash
    .venv/bin/python scripts/wechat_draft.py <workdir>/article.md --dry-run
    ```
-2. 凭据就绪后直接推送到草稿箱：
+2. 凭据就绪后直接推送（**同一篇文章重推默认自动调用 `draft/update` 原地覆盖原草稿**，通过同目录 `.wechat_draft.json` 记录 `media_id`；如需另存新草稿传 `--new`）：
    ```bash
-   .venv/bin/python scripts/wechat_draft.py <workdir>/article.md
+   .venv/bin/python scripts/wechat_draft.py <workdir>/article.md --cover <workdir>/images/cover.png
    ```
-3. 推送成功后，向用户报告 `media_id`、本地预览路径，以及（如有）需要在草稿箱手动拖入的 `videos/` 原视频文件名清单。
